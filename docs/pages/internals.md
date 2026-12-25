@@ -77,7 +77,12 @@ The file is read once, with a sliding window:
   least `MIN_ZONE_WIDTH` (3) samples wide, so that small sections stay
   visible;
 - gaps between sections are filled with `<undef>` zones, and the entry point
-  is moved inside its section if rounding put it outside.
+  is moved inside its section if rounding put it outside;
+- section names are spread over two rows above and two rows below the plot,
+  according to their actual width. A name that would overlap another one is
+  moved sideways and linked to its section with a line. Names follow the order
+  of the sections, so that these lines do not cross. When there is no space left, the names of `<undef>` zones are left out first, then those of the
+  narrowest sections.
 
 With `scale`, the number of samples of each file is proportional to its
 size compared with the first file.
