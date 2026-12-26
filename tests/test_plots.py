@@ -6,11 +6,15 @@ import os
 from exeplot import *
 from exeplot import __all__ as _plots
 from exeplot.__conf__ import configure, configure_fonts
-from exeplot.__main__ import _parser
+from exeplot.__main__ import _parser, main
+from exeplot.plots.__common__ import Binary
 from exeplot.plots.entropy import _place_names, data, MIN_ZONE_WIDTH
+from exeplot.plots.layout import data as layout_data
+from io import StringIO
 from itertools import cycle
 from tempfile import TemporaryDirectory
 from unittest import skipIf, TestCase
+from unittest.mock import patch
 
 
 def iter_files():
@@ -154,13 +158,21 @@ class TestPlotOptions(TestCase):
     
     @skipIf("graph" not in _plots, "the graph extra is not installed")
     def test_graph_layout(self):
-        from exeplot.plots.graph import _layout, _text_size
+        from exeplot.plots.graph import _layout, _spread, _text_size
         # large graph (see issue #1)
         n = 3000
         edges = [(i, i + 1) for i in range(n - 1)] + [(i, i // 2) for i in range(n)]
-        positions, _ = _layout([(.08, .08)] * n, edges, "sfdp", overlap="prism")
+        positions = _spread(_layout([(.08, .08)] * n, edges, "sfdp", overlap="true", K=".3")[0], .08)
         self.assertEqual(len(positions), n)
-        self.assertGreater(len(set(positions)), .99 * n)
+        points = sorted(positions)
+        for i, (x1, y1) in enumerate(points):
+            for x2, y2 in points[i+1:]:
+                if x2 - x1 >= .08:
+                    break
+                self.assertGreater((x1 - x2) ** 2 + (y1 - y2) ** 2, .07 ** 2)
+        # nodes at the same position or aligned
+        self.assertEqual(len(set(_spread([(0, 0)] * 10, .08))), 10)
+        self.assertEqual(len(set(_spread([(i, 0) for i in range(10)], .08))), 10)
         # small graph ; boxes shall not overlap
         sizes = [_text_size([f"function_{i}" * (1 + i % 3), f"0x{i:x}"], 8) for i in range(50)]
         edges = [(i, i // 3) for i in range(50)]
@@ -232,6 +244,24 @@ class TestPlotOptions(TestCase):
             self.assertTrue(blocks[0x1000][-1].startswith(mnemonic) and blocks[0x1000][-1].endswith(f"loc_{target:x}"))
     
     @skipIf("graph" not in _plots, "the graph extra is not installed")
+    def test_graph_title(self):
+        path = os.path.join(os.path.dirname(__file__), "hello.exe")
+        for kw, expected in [
+            ({}, "Control flow graph of PE: hello.exe"),
+            ({'function': "_FindPESection"}, "Control flow graph of PE: hello.exe\nFunction: _FindPESection"),
+            ({'no_title': True}, None),
+            ({'function': "_FindPESection", 'no_title': True}, None),
+        ]:
+            graph.__wrapped__(path, **kw, **configure_fonts())
+            fig = plt.gcf()
+            fig.canvas.draw()
+            texts, boxes = [t.get_text() for t in fig.texts], [t.get_window_extent() for t in fig.texts]
+            plt.close(fig)
+            self.assertEqual(texts, [Binary(path).hash, expected] if expected else [])
+            if expected:
+                self.assertFalse(boxes[0].overlaps(boxes[1]))
+    
+    @skipIf("graph" not in _plots, "the graph extra is not installed")
     def test_graph_max_nodes(self):
         path = os.path.join(os.path.dirname(__file__), "hello.elf")
         self.assertRaisesRegex(ValueError, "CFG too large", graph, path, max_nodes=10)
@@ -251,6 +281,75 @@ class TestPlotOptions(TestCase):
                 self.assertEqual(angr_logger.level, angr_level)
         finally:
             logger.setLevel(level)
+    
+    def test_histogram_plot_function(self):
+        path = os.path.join(os.path.dirname(__file__), "hello.exe")
+        with open(path, 'rb') as f:
+            content = f.read()
+        histogram.__wrapped__(path, **configure_fonts())
+        bars = plt.gcf().axes[0].patches
+        self.assertEqual(len(bars), 256)
+        self.assertAlmostEqual(sum(b.get_height() for b in bars), 100)
+        self.assertAlmostEqual(bars[0x41].get_height(), 100 * content.count(b"A") / len(content))
+        plt.close()
+        histogram.__wrapped__(path, n=2, most_common=10, linear=True, **configure_fonts())
+        self.assertEqual(len(plt.gcf().axes[0].patches), 10)
+        plt.close()
+        for kw in [{'n': 4}, {'most_common': 0}]:
+            self.assertRaises(ValueError, histogram, path, **kw)
+    
+    def test_layout_plot_function(self):
+        path, rows = os.path.join(os.path.dirname(__file__), "hello"), {}
+        for ext in ["elf", "exe", "macho"]:
+            rows[ext] = {name: r for name, *r in layout_data(Binary(f"{path}.{ext}"))}
+        self.assertEqual(rows['exe']['.text'], [6144, 6136, "R-X"])
+        self.assertEqual(rows['exe']['.bss'], [0, 384, "RW-"])
+        self.assertEqual(rows['elf']['.bss'], [0, 280, "RW-"])
+        self.assertEqual(rows['elf']['.comment'], [37, 0, "---"])
+        self.assertEqual(rows['macho']['__TEXT'], [64, 4096, "R-X"])
+        with TemporaryDirectory() as tmp:
+            # ELF without section, like when packed with UPX: clear e_shoff, then e_shnum and e_shstrndx
+            with open(f"{path}.elf", 'rb') as f:
+                elf = bytearray(f.read())
+            elf[0x28:0x30], elf[0x3c:0x40] = bytes(8), bytes(4)
+            with open(packed := os.path.join(tmp, "packed.elf"), 'wb') as f:
+                f.write(elf)
+            self.assertEqual([r[0] for r in layout_data(Binary(packed))], [f"LOAD #{i}" for i in range(4)])
+            # PE whose .text section is empty on disk, writable and executable
+            with open(f"{path}.exe", 'rb') as f:
+                pe = bytearray(f.read())
+            header = pe.index(b".text\0\0\0")
+            pe[header+16:header+20], pe[header+36:header+40] = bytes(4), b"\x20\x00\x00\xe0"
+            with open(packed := os.path.join(tmp, "packed.exe"), 'wb') as f:
+                f.write(pe)
+            layout.__wrapped__(packed, **configure_fonts())
+            texts = [t.get_text() for t in plt.gcf().axes[0].texts if t.get_color() == "red"]
+            plt.close()
+            self.assertEqual(texts, ["0B / 6.0KB - writable and executable - empty on disk"])
+    
+    def test_command_line(self):
+        path = os.path.join(os.path.dirname(__file__), "hello.exe")
+        with TemporaryDirectory() as tmp:
+            for args, filename in [
+                (["-o", os.path.join(tmp, "a.svg")], "a.svg"),
+                (["-o", os.path.join(tmp, "b"), "--format", "pdf", "--dpi", "50"], "b.pdf"),
+                (["-o", os.path.join(tmp, "sub", "c.d")], os.path.join("sub", "c.d.png")),
+            ]:
+                with patch("sys.argv", ["exeplot", "pie", path] + args):
+                    main()
+                self.assertTrue(os.path.isfile(os.path.join(tmp, filename)))
+        # errors are displayed without traceback, unless in verbose mode
+        level = logging.getLogger("exeplot").level
+        try:
+            with patch("sys.argv", ["exeplot", "pie", __file__]), patch("sys.stderr", new_callable=StringIO) as stderr:
+                with self.assertRaises(SystemExit) as cm:
+                    main()
+            self.assertEqual(cm.exception.code, 1)
+            self.assertIn("error: Not an executable", stderr.getvalue())
+            with patch("sys.argv", ["exeplot", "-v", "pie", __file__]):
+                self.assertRaises(TypeError, main)
+        finally:
+            logging.getLogger("exeplot").setLevel(level)
     
     def test_pie_plot_function(self):
         for path in iter_files():

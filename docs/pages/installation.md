@@ -58,7 +58,7 @@ $ pip install -e ".[graph]"
 
 ```console
 $ exeplot --help
-usage: exeplot [-h] [-v] {byte,diff,entropy,graph,nested_pie,pie} ...
+usage: exeplot [-h] [-v] {byte,diff,entropy,graph,histogram,layout,nested_pie,pie} ...
 
 Exeplot 0.5.5
 ...
@@ -69,5 +69,5 @@ Exeplot 0.5.5
 >>> exeplot.__version__
 '0.5.5'
 >>> exeplot.__all__
-['byte', 'diff', 'entropy', 'graph', 'nested_pie', 'pie']
+['byte', 'diff', 'entropy', 'graph', 'histogram', 'layout', 'nested_pie', 'pie']
 ```

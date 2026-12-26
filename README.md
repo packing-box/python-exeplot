@@ -66,6 +66,22 @@ $ exeplot entropy calc_packed.exe --no-title --no-legend --no-label --no-entrypo
 
 ![Simplified entropy plot of `calc_packed.exe`](https://github.com/packing-box/python-exeplot/blob/main/docs/pages/img/calc_packed_entropy.png?raw=true)
 
+Draw a byte histogram of `calc_packed.exe`:
+
+```sh
+$ exeplot histogram calc_packed.exe
+```
+
+![Byte histogram of `calc_packed.exe`](https://github.com/packing-box/python-exeplot/blob/main/docs/pages/img/calc_packed_histogram.png?raw=true)
+
+Compare the sections of `calc_packed.exe` on disk and in memory, with their permissions:
+
+```sh
+$ exeplot layout calc_packed.exe
+```
+
+![Layout of `calc_packed.exe`](https://github.com/packing-box/python-exeplot/blob/main/docs/pages/img/calc_packed_layout.png?raw=true)
+
 Draw the control flow graph of a function of `hello.exe`, with its disassembly (requires `pip install "exeplot[graph]"` and Graphviz):
 
 ```sh

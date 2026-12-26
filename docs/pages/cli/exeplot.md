@@ -4,7 +4,7 @@
 image in the current directory.
 
 ```console
-$ exeplot [-h] [-v] {byte,diff,entropy,graph,nested_pie,pie} ...
+$ exeplot [-h] [-v] {byte,diff,entropy,graph,histogram,layout,nested_pie,pie} ...
 ```
 
 | Option | Description |
@@ -20,6 +20,9 @@ Every plot type accepts these options:
 |---|---|
 | `--no-title` | Do not display the title. |
 | `--no-legend` | Do not display the legend. |
+| `-o`, `--output` | Path of the image. A known extension (e.g. `.svg`) sets the format. Missing folders are created. |
+| `--format` | Image format, e.g. `png`, `svg` or `pdf`. |
+| `--dpi` | Resolution of the image. |
 | `-i`, `--interactive-mode` | Open a Python console before saving, to edit the figure with `plt` (see the note below). |
 | `-h`, `--help` | Show the help message of the plot type and exit. |
 
@@ -30,13 +33,16 @@ Every plot type accepts these options:
 
 ## Output
 
-The image is written to `<name>_<plot>.png`, where `<name>` is the file name
+Without `--output`, the image is written to `<name>_<plot>.png`, where `<name>` is the file name
 of the first executable without its extension. For example,
 `exeplot pie samples/calc.exe` writes `calc_pie.png`. An existing file is
 overwritten.
 
-The format, resolution and other saving options come from the
-[configuration file](#configuration-file).
+The default format and resolution, and the other saving options, come from
+the [configuration file](#configuration-file).
+
+If a plot cannot be made, an error message is displayed and the exit code is
+1. Use `exeplot -v` to get the full traceback.
 
 ## Plot types
 
@@ -121,6 +127,43 @@ $ exeplot nested_pie [--no-legend] [--no-title] [-h] [-i] executable
 
 ![Nested pie plot of calc_packed.exe](../img/calc_packed_nested_pie.png)
 
+### `histogram`
+
+Draws the frequency of each byte value, colored by class (null, printable
+ASCII, control characters, ...), with the overall entropy. Encrypted or
+compressed data is close to the uniform distribution (dashed line), unlike
+plain code and data.
+
+```console
+$ exeplot histogram [-n {1,2,3}] [-m MOST_COMMON] [--linear] [--no-legend] [--no-title] [-h] [-o PATH]
+                    [--format FORMAT] [--dpi DPI] [-i] executable
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `executable` | | The executable to plot. |
+| `-n` | `1` | Size of the n-grams. With 2 or 3, the most common n-grams are shown instead of all byte values. |
+| `-m`, `--most-common` | `50` | Number of n-grams to show when `-n` is 2 or 3. |
+| `--linear` | off | Use a linear scale instead of a logarithmic one. |
+
+![Byte histogram of calc_packed.exe](../img/calc_packed_histogram.png)
+
+### `layout`
+
+Compares the size of each section on disk (plain bar) and in memory (hatched
+bar), with its permissions (`R`ead, `W`rite, e`X`ecute). Sections that are
+both writable and executable, or executable but empty on disk, are red: they
+are typical of packed executables. Being empty on disk is normal for `.bss`.
+
+```console
+$ exeplot layout [--no-legend] [--no-title] [-h] [-o PATH] [--format FORMAT] [--dpi DPI] [-i] executable
+```
+
+ELF files without loaded sections, e.g. packed with UPX, are described by
+their `LOAD` segments instead.
+
+![Layout of calc_packed.exe](../img/calc_packed_layout.png)
+
 ### `diff`
 
 Compares an executable with a modified version of it, for example the
@@ -174,16 +217,14 @@ $ exeplot graph hello.exe --function 0x140002400
 ```
 
 If the name is not found, the error lists similar ones. Very large functions
-are scaled down to keep a reasonable image size; set `img_format = svg` in
-the [configuration file](#configuration-file) to zoom without loss.
+are scaled down to keep a reasonable image size; use `--format svg` to zoom
+without loss.
 
 angr's log messages are only displayed with `exeplot -v graph ...`.
 
 !!! warning
     Large executables have CFGs of tens of thousands of nodes, which take
     minutes to lay out and are hardly readable. Raise `--max-nodes` with care.
-
-This plot has no title, so `--no-title` has no effect.
 
 ## Configuration file
 

@@ -3,7 +3,7 @@
 The `exeplot` package exposes one function per plot type:
 
 ```python
-from exeplot import byte, diff, entropy, graph, nested_pie, pie
+from exeplot import byte, diff, entropy, graph, histogram, layout, nested_pie, pie
 ```
 
 `exeplot.__all__` lists the plot types that are available. `graph` is only
@@ -128,6 +128,33 @@ pie(executable, donut=False, **kwargs)
 
 ```python
 nested_pie(executable, **kwargs)
+```
+
+| Parameter | Description |
+|---|---|
+| `executable` | Path to the executable. |
+
+---
+
+## `histogram`
+
+```python
+histogram(executable, n=1, most_common=50, linear=False, **kwargs)
+```
+
+| Parameter | Description |
+|---|---|
+| `executable` | Path to the executable. |
+| `n` | Size of the n-grams: 1, 2 or 3 (`ValueError` otherwise). |
+| `most_common` | Number of n-grams to show when `n` is 2 or 3. |
+| `linear` | Use a linear scale instead of a logarithmic one. |
+
+---
+
+## `layout`
+
+```python
+layout(executable, **kwargs)
 ```
 
 | Parameter | Description |

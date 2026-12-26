@@ -95,6 +95,18 @@ puts a section that starts before the end of the previous one on a new ring,
 and fills gaps with white wedges. For ELF and Mach-O files, segments are
 drawn the same way, as inner rings.
 
+### Histogram plot
+
+n-grams are counted with a step of one byte over the whole file, headers and
+overlay included. The logarithmic scale of the byte histogram has fixed
+limits, so that the plots of several executables can be compared.
+
+### Layout plot
+
+Permissions and sizes come from the section headers for PE and ELF files. A
+Mach-O section has the initial permissions of its segment. ELF sections
+without the `SHF_ALLOC` flag are not loaded, so their size in memory is 0.
+
 ### Diff plot
 
 `difflib.SequenceMatcher` compares the raw bytes of both files. Its opcodes
@@ -112,7 +124,9 @@ the layout, through pygraphviz, and matplotlib draws it:
   with its function name (shortened to 28 characters), if any, and address.
   The size of the labels is given to Graphviz so that they do not overlap;
 - beyond 150 nodes, `sfdp` makes a map where nodes are dots without labels
-  and edges are straight lines without arrows.
+  and edges are straight lines without arrows. The dots are then spread with
+  a triangulation, so that they do not overlap. Graphviz could do it, but not
+  the build that is bundled with pygraphviz's wheels.
 
 With `function`, the CFG is normalized (so that blocks do not overlap) and
 only the blocks of this function are plotted, disassembled with Capstone.

@@ -1,6 +1,7 @@
 # -*- coding: UTF-8 -*-
 import logging
 import matplotlib.pyplot as plt
+import os
 import re
 from contextlib import contextmanager
 
@@ -48,6 +49,22 @@ def _label(node):
     return f"{_shorten(name)}\n{address}" if name else address
 
 
+@contextmanager
+def _graphviz_messages():
+    """ Silence Graphviz, which writes directly to the standard error, unless exeplot is in debug mode. """
+    if logger.getEffectiveLevel() <= logging.DEBUG:
+        yield
+        return
+    tmp_fd, null_fd = os.dup(2), os.open(os.devnull, os.O_RDWR)
+    os.dup2(null_fd, 2)
+    try:
+        yield
+    finally:
+        os.dup2(tmp_fd, 2)
+        os.close(null_fd)
+        os.close(tmp_fd)
+
+
 def _text_size(lines, font_size):
     """ Compute the size, in inches, of a box holding lines of monospace text. """
     return max(map(len, lines)) * font_size * .62 / 72 + .12, len(lines) * font_size * 1.25 / 72 + .08
@@ -69,7 +86,8 @@ def _layout(sizes, edges, prog="dot", **attributes):
     for i, (w, h) in enumerate(sizes):
         g.add_node(i, width=f"{w:.3f}", height=f"{h:.3f}")
     g.add_edges_from(edges)
-    g.layout(prog=prog)
+    with _graphviz_messages():
+        g.layout(prog=prog)
     point = lambda p: tuple(float(v) / 72 for v in p.split(","))
     paths = {}
     for edge in g.edges():
@@ -78,6 +96,46 @@ def _layout(sizes, edges, prog="dot", **attributes):
             end, *points = pos.split()
             paths[tuple(map(int, edge))] = [point(p) for p in points] + [point(end[2:])]
     return [point(g.get_node(i).attr['pos']) for i in range(len(sizes))], paths
+
+
+def _spread(positions, spacing, max_iterations=200):
+    """ Spread the nodes of a map so that they do not overlap.
+    
+    Graphviz can do this (overlap="prism") but only when built with a triangulation library, which is not the case of
+     the one bundled with pygraphviz's wheels ; hence relying on Matplotlib's triangulation.
+    
+    :param positions:      list of node positions
+    :param spacing:        minimum distance between two nodes
+    :param max_iterations: maximum number of iterations for moving neighbours away from each other
+    :return:               list of node positions
+    """
+    import numpy as np
+    from matplotlib.tri import Triangulation
+    p, n = np.array(positions, dtype=float), len(positions)
+    # even out the density around the center, as nodes are packed there
+    p -= np.median(p, axis=0)
+    radius, rank = np.hypot(*p.T), np.empty(n)
+    rank[np.argsort(radius, kind="stable")] = np.arange(n)
+    target = .7 * np.sqrt((rank + .5) / n) + .3 * radius / max(radius.max(), 1e-9)
+    p *= (1.6 * spacing * n ** .5 * target / np.maximum(radius, 1e-9))[:, None]
+    # triangulation requires distinct points that are not all aligned
+    p += np.random.RandomState(0).uniform(-.01, .01, p.shape) * spacing
+    # then, move the neighbours that are too close away from each other
+    for _ in range(max_iterations):
+        edges = Triangulation(*p.T).edges
+        delta = p[edges[:, 1]] - p[edges[:, 0]]
+        distance = np.hypot(*delta.T)
+        close = distance < spacing
+        if not close.any():
+            break
+        edges, delta, distance = edges[close], delta[close], distance[close]
+        push = delta * ((1.05 * spacing - distance) / distance / 2)[:, None]
+        moves, count = np.zeros_like(p), np.zeros(n)
+        for i, sign in enumerate([-1, 1]):
+            np.add.at(moves, edges[:, i], sign * push)
+            np.add.at(count, edges[:, i], 1)
+        p += 1.5 * moves / np.maximum(1, count)[:, None]
+    return [tuple(point) for point in p.tolist()]
 
 
 def _figure(positions, sizes, max_size, max_area=float("inf")):
@@ -103,10 +161,30 @@ def _draw_edge(ax, points, scale, color):
                                  color=color, shrinkA=0, shrinkB=0, zorder=1))
 
 
+def _text_scale(fig):
+    """ Get the factor for enlarging the title and legend of wide figures. """
+    return max(1, fig.get_figwidth() / 12)
+
+
+def _title(fig, binary, function=None, **kwargs):
+    """ Write the title and the hash of the executable above the figure. """
+    scale, inches = _text_scale(fig), fig.get_figheight()
+    title, subtitle = [{**kwargs[f'{k}-font'], 'fontsize': kwargs[f'{k}-font']['fontsize'] * scale} \
+                       for k in ["title", "annotation"]]
+    text = f"Control flow graph of {binary.type}: {binary.basename}"
+    if function:
+        text += f"\nFunction: {_shorten(function.demangled_name)}"
+    y = 1 + .05 * scale / inches
+    fig.text(.5, y, binary.hash, ha="center", va="bottom", **subtitle)
+    fig.text(.5, y + (subtitle['fontsize'] * 1.5 / 72 + .05 * scale) / inches, text, ha="center", va="bottom",
+             parse_math=False, **title)
+
+
 def _legend(fig, colors, labels, **style):
     from matplotlib.lines import Line2D
     fig.legend(handles=[Line2D([], [], color=c, label=l, **style) for c, l in zip(colors, labels)], loc="upper center",
-               bbox_to_anchor=(.5, 0), ncols=len(labels), frameon=False)
+               bbox_to_anchor=(.5, 0), ncols=len(labels), frameon=False,
+               fontsize=config['font_size'] * _text_scale(fig))
 
 
 def _find_function(functions, function):
@@ -230,6 +308,7 @@ def plot(executable, algorithm=_DEFAULT_ALGORITHM, engine=_DEFAULT_ENGINE, max_n
     from os.path import basename, splitext
     # ------------------------------------------------- DRAW THE PLOT --------------------------------------------------
     font_size, legend = kwargs['config']['font_size'] * .8, not kwargs.get('no_legend', False)
+    title = not kwargs.get('no_title', False)
     logger.debug("> computing the executable's CFG")
     engine = {k: getattr(angr.engines, "UberEngine" if k != "pcode" else f"UberEngine{k.capitalize()}") \
               for k in _ENGINES}[engine]
@@ -240,6 +319,8 @@ def plot(executable, algorithm=_DEFAULT_ALGORITHM, engine=_DEFAULT_ENGINE, max_n
         if function is not None:
             function = _find_function(project.kb.functions, function)
             _plot_function(project, function, max_nodes, font_size, legend)
+            if title:
+                _title(plt.gcf(), Binary(executable), function, **kwargs)
             # include the function's name so that the plot of the whole executable is not overwritten
             name = re.sub(r"[^A-Za-z0-9_.-]+", "_", function.name)[:64]
             return kwargs.get('img_name') or f"{splitext(basename(str(executable)))[0]}_graph_{name}"
@@ -263,7 +344,7 @@ def plot(executable, algorithm=_DEFAULT_ALGORITHM, engine=_DEFAULT_ENGINE, max_n
         positions, paths = _layout(sizes, edges, ranksep=".35", nodesep=".15")
     else:
         sizes = [(.08, .08)] * n_nodes
-        positions, _ = _layout(sizes, edges, "sfdp", overlap="prism", K=".3")
+        positions = _spread(_layout(sizes, edges, "sfdp", overlap="true", K=".3")[0], .08)
     # ---------------------------------------------- CONFIGURE THE FIGURE ----------------------------------------------
     logger.debug("> configuring the figure")
     fig, ax, scale = _figure(positions, sizes, 40 if labels else 20)
@@ -281,3 +362,6 @@ def plot(executable, algorithm=_DEFAULT_ALGORITHM, engine=_DEFAULT_ENGINE, max_n
         ax.scatter(*zip(*positions), s=8, c=colors, linewidths=0, zorder=2)
     if legend:
         _legend(fig, palette.values(), ["Function entry", "Basic block"], marker="s" if labels else "o", linestyle="")
+    if title:
+        _title(fig, Binary(executable), **kwargs)
+
