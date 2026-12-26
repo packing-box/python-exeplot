@@ -66,5 +66,13 @@ $ exeplot entropy calc_packed.exe --no-title --no-legend --no-label --no-entrypo
 
 ![Simplified entropy plot of `calc_packed.exe`](https://github.com/packing-box/python-exeplot/blob/main/docs/pages/img/calc_packed_entropy.png?raw=true)
 
+Draw the control flow graph of a function of `hello.exe`, with its disassembly (requires `pip install "exeplot[graph]"` and Graphviz):
+
+```sh
+$ exeplot graph hello.exe --function _FindPESectionExec
+```
+
+<img src="https://github.com/packing-box/python-exeplot/blob/main/docs/pages/img/hello_graph_function.png?raw=true" alt="Control flow graph of function _FindPESectionExec of hello.exe" width="450">
+
 
 <p align="center"><a href="#top"><img src="https://img.shields.io/badge/Back%20to%20top--lightgrey?style=social" alt="Back to top" height="20"/></a></p>
