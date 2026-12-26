@@ -146,11 +146,13 @@ $ exeplot diff [--no-colormap] [--no-legend] [--no-title] [-h] [-i] executable e
 ### `graph`
 
 Draws the control flow graph of the executable. Basic blocks that start a
-function are red, the others are light blue. Needs the
+function are red, the others are blue. Up to 150 basic blocks, the graph is a
+flowchart labeled with names and addresses. Beyond, it is a map of unlabeled
+dots that shows the overall structure. Needs the
 [`graph` extra](../installation.md#the-graph-extra).
 
 ```console
-$ exeplot graph [-a {emulated,fast}] [-e {default,pcode,vex}] [--no-legend] [--no-title] [-h] [-i] executable
+$ exeplot graph [-a {emulated,fast}] [-e {default,pcode,vex}] [-f FUNCTION] [-m MAX_NODES] [--no-legend] [--no-title] [-h] [-i] executable
 ```
 
 | Option | Default | Description |
@@ -158,9 +160,30 @@ $ exeplot graph [-a {emulated,fast}] [-e {default,pcode,vex}] [--no-legend] [--n
 | `executable` | | The executable to plot. |
 | `-a`, `--algorithm` | `fast` | angr's CFG recovery: `fast` (static, `CFGFast`) or `emulated` (symbolic execution, `CFGEmulated`, slower). |
 | `-e`, `--engine` | `default` | angr's lifting engine: `default`, `pcode` or `vex`. |
+| `-f`, `--function` | | Plot a single function, given by its name or by a hexadecimal address (its start or the start of one of its blocks). |
+| `-m`, `--max-nodes` | `10000` | Maximum number of CFG nodes (basic blocks). A larger CFG is not plotted and raises an error. `0` removes the limit. |
 
-This plot has no title nor legend, so `--no-title` and `--no-legend` have
-no effect.
+With `--function`, the plot looks like the graph view of IDA Pro: each box
+holds the disassembly of a basic block, and edges are green when a branch is
+taken, red when it is not and blue when there is no condition. The name of
+the function is added to the filename, e.g. `hello_graph_main.png`.
+
+```console
+$ exeplot graph hello.exe --function _FindPESectionExec
+$ exeplot graph hello.exe --function 0x140002400
+```
+
+If the name is not found, the error lists similar ones. Very large functions
+are scaled down to keep a reasonable image size; set `img_format = svg` in
+the [configuration file](#configuration-file) to zoom without loss.
+
+angr's log messages are only displayed with `exeplot -v graph ...`.
+
+!!! warning
+    Large executables have CFGs of tens of thousands of nodes, which take
+    minutes to lay out and are hardly readable. Raise `--max-nodes` with care.
+
+This plot has no title, so `--no-title` has no effect.
 
 ## Configuration file
 

@@ -154,7 +154,7 @@ diff(executable, executable2, legend1="", legend2="", **kwargs)
 ## `graph`
 
 ```python
-graph(executable, algorithm="fast", engine="default", **kwargs)
+graph(executable, algorithm="fast", engine="default", max_nodes=10000, function=None, **kwargs)
 ```
 
 | Parameter | Description |
@@ -162,6 +162,8 @@ graph(executable, algorithm="fast", engine="default", **kwargs)
 | `executable` | Path to the executable. |
 | `algorithm` | `"fast"` (`CFGFast`) or `"emulated"` (`CFGEmulated`). |
 | `engine` | `"default"`, `"pcode"` or `"vex"`. |
+| `max_nodes` | Maximum number of CFG nodes. A `ValueError` is raised beyond it. `0` removes the limit. |
+| `function` | Name or address (integer or hexadecimal string) of a single function to plot with its disassembly. A `ValueError` is raised if it is not found. |
 
 ---
 

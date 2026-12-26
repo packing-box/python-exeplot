@@ -1,5 +1,6 @@
 #!/usr/bin/python
 # -*- coding: UTF-8 -*-
+import logging
 import matplotlib.pyplot as plt
 import os
 from exeplot import *
@@ -9,7 +10,7 @@ from exeplot.__main__ import _parser
 from exeplot.plots.entropy import _place_names, data, MIN_ZONE_WIDTH
 from itertools import cycle
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import skipIf, TestCase
 
 
 def iter_files():
@@ -150,6 +151,106 @@ class TestPlotOptions(TestCase):
                     # lines to the outer row do not go through a name of the inner row
                     elif outer1 and not outer2:
                         self.assertGreaterEqual(abs(x1 - x2) + 1e-6, names[j][1] / 2)
+    
+    @skipIf("graph" not in _plots, "the graph extra is not installed")
+    def test_graph_layout(self):
+        from exeplot.plots.graph import _layout, _text_size
+        # large graph (see issue #1)
+        n = 3000
+        edges = [(i, i + 1) for i in range(n - 1)] + [(i, i // 2) for i in range(n)]
+        positions, _ = _layout([(.08, .08)] * n, edges, "sfdp", overlap="prism")
+        self.assertEqual(len(positions), n)
+        self.assertGreater(len(set(positions)), .99 * n)
+        # small graph ; boxes shall not overlap
+        sizes = [_text_size([f"function_{i}" * (1 + i % 3), f"0x{i:x}"], 8) for i in range(50)]
+        edges = [(i, i // 3) for i in range(50)]
+        positions, paths = _layout(sizes, edges)
+        self.assertEqual(len(positions), 50)
+        self.assertEqual(set(paths), set(edges))
+        for i, ((x1, y1), (w1, h1)) in enumerate(zip(positions, sizes)):
+            for (x2, y2), (w2, h2) in list(zip(positions, sizes))[i+1:]:
+                self.assertTrue(abs(x1 - x2) >= (w1 + w2) / 2 - .01 or abs(y1 - y2) >= (h1 + h2) / 2 - .01)
+    
+    @skipIf("graph" not in _plots, "the graph extra is not installed")
+    def test_graph_labels(self):
+        path = os.path.join(os.path.dirname(__file__), "hello")
+        for ext, labelled in [("elf", True), ("exe", False)]:
+            # call the undecorated function to keep the figure open
+            graph.__wrapped__(f"{path}.{ext}", **configure_fonts())
+            fig = plt.gcf()
+            fig.canvas.draw()
+            texts = [(t, t.get_window_extent()) for t in fig.axes[0].texts]
+            plt.close(fig)
+            self.assertEqual(len(texts) > 0, labelled)
+            for i, (t1, b1) in enumerate(texts):
+                for t2, b2 in texts[i+1:]:
+                    self.assertFalse(b1.overlaps(b2), f"{t1.get_text()} overlaps {t2.get_text()}")
+    
+    @skipIf("graph" not in _plots, "the graph extra is not installed")
+    def test_graph_function(self):
+        path = os.path.join(os.path.dirname(__file__), "hello.exe")
+        with TemporaryDirectory() as tmp:
+            # by name, by address, by address of an inner block
+            for i, f in enumerate(["_FindPESectionExec", "0x140002400", 0x140002458]):
+                img, = graph(path, function=f, img_name=os.path.join(tmp, str(i)))
+                self.assertGreater(os.path.getsize(img), 0)
+        self.assertRaisesRegex(ValueError, "similar names: .*_FindPESection", graph, path, function="FindPESection")
+        self.assertRaisesRegex(ValueError, "no function found", graph, path, function="0x1")
+        self.assertRaisesRegex(ValueError, "CFG too large", graph, path, function="_FindPESectionExec", max_nodes=5)
+        # the name of the function is in the default filename
+        self.assertEqual(graph.__wrapped__(path, function="_FindPESection", **configure_fonts()),
+                         "hello_graph__FindPESection")
+        texts = [t.get_text() for t in plt.gcf().axes[0].texts]
+        plt.close()
+        self.assertIn("_FindPESection:", texts)
+        self.assertIn("ret", texts)
+        # blocks are not split at calls and called functions are named
+        graph.__wrapped__(path, function="__tmainCRTStartup", **configure_fonts())
+        texts = [t.get_text() for t in plt.gcf().axes[0].texts]
+        plt.close()
+        calls = [i for i, t in enumerate(texts) if t.startswith("call")]
+        self.assertTrue(any(not texts[i+1].endswith(":") for i in calls[:-1]))
+        self.assertTrue(any("_pei386_runtime_relocator" in texts[i] for i in calls))
+    
+    @skipIf("graph" not in _plots, "the graph extra is not installed")
+    def test_graph_function_blocks(self):
+        import angr
+        from exeplot.plots.graph import _function_blocks
+        for arch, code, conditional in [
+            # test edi, edi ; je +2 ; xor eax, eax ; ret
+            ("amd64", b"\x85\xff\x74\x02\x31\xc0\xc3", ("je", 0x1006, 0x1004)),
+            # cbz x0, +8 ; mov x0, #1 ; ret
+            ("aarch64", b"\x40\x00\x00\xb4\x20\x00\x80\xd2\xc0\x03\x5f\xd6", ("cbz", 0x1008, 0x1004)),
+        ]:
+            project = angr.load_shellcode(code, arch, load_address=0x1000)
+            project.analyses.CFGFast(normalize=True, function_starts=[0x1000])
+            blocks, edges = _function_blocks(project, project.kb.functions[0x1000])
+            mnemonic, target, following = conditional
+            self.assertEqual(edges[(0x1000, target)], "taken")
+            self.assertEqual(edges[(0x1000, following)], "not taken")
+            self.assertEqual(edges[(following, target)], "unconditional")
+            self.assertTrue(blocks[0x1000][-1].startswith(mnemonic) and blocks[0x1000][-1].endswith(f"loc_{target:x}"))
+    
+    @skipIf("graph" not in _plots, "the graph extra is not installed")
+    def test_graph_max_nodes(self):
+        path = os.path.join(os.path.dirname(__file__), "hello.elf")
+        self.assertRaisesRegex(ValueError, "CFG too large", graph, path, max_nodes=10)
+        for img in graph(path, max_nodes=0):
+            os.remove(img)
+    
+    @skipIf("graph" not in _plots, "the graph extra is not installed")
+    def test_graph_angr_logs(self):
+        from exeplot.plots.graph import _angr_logs
+        angr_logger, logger = logging.getLogger("angr"), logging.getLogger("exeplot")
+        level, angr_level = logger.level, angr_logger.level
+        try:
+            for l, expected in [(logging.INFO, logging.CRITICAL), (logging.DEBUG, angr_level)]:
+                logger.setLevel(l)
+                with _angr_logs():
+                    self.assertEqual(angr_logger.level, expected)
+                self.assertEqual(angr_logger.level, angr_level)
+        finally:
+            logger.setLevel(level)
     
     def test_pie_plot_function(self):
         for path in iter_files():

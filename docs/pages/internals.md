@@ -105,6 +105,18 @@ cached in `~/.exeplot`, so plotting the same pair again is fast.
 ### Graph plot
 
 angr loads the executable without its libraries and recovers its CFG with
-`CFGFast` or `CFGEmulated`. The graph is converted to a networkx graph and
-drawn with the Kamada-Kawai layout (which needs scipy). Nodes are labeled
-with their function name, if any, and address.
+`CFGFast` or `CFGEmulated`. Graphviz computes
+the layout, through pygraphviz, and matplotlib draws it:
+
+- up to 150 nodes, `dot` makes a top-down flowchart. Each node is a box
+  with its function name (shortened to 28 characters), if any, and address.
+  The size of the labels is given to Graphviz so that they do not overlap;
+- beyond 150 nodes, `sfdp` makes a map where nodes are dots without labels
+  and edges are straight lines without arrows.
+
+With `function`, the CFG is normalized (so that blocks do not overlap) and
+only the blocks of this function are plotted, disassembled with Capstone.
+angr ends a block at each call; such a block is merged with the next one
+when nothing else leads to the latter. When a block has two successors, the
+one right after it is the branch not taken. `dot` routes orthogonal edges up
+to 200 blocks, and polylines beyond as this gets slow.
